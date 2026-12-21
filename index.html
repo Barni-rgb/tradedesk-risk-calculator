@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Position size · TradeDesk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top right,#232219,transparent 58%),#0a0c0e;color:#faf8ef;font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+main{width:min(980px,92%);margin:auto;padding:5vh 0}header,section,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #ffffff20;padding-bottom:20px;font:bold 23px system-ui}small,footer,p,label{color:#acb3bc;font-size:14px}small{font-weight:400}h1{font:normal clamp(38px,6vw,62px) Georgia;margin:38px 0 0;letter-spacing:-.04em}p{margin:8px 0 26px}
+article{display:grid;grid-template-columns:1.35fr 1fr;gap:18px}form,aside{border:1px solid #ffffff1a;background:#131619;padding:26px;border-radius:20px}form{display:grid;grid-template-columns:1fr 1fr;gap:16px}nav,details{grid-column:1/-1}input,button{font:inherit;color:white;border:1px solid #34383c;background:#0d0f11;border-radius:10px;padding:12px;width:100%;min-width:0}input{display:block;font:18px monospace;margin-top:6px}label{min-width:0}button,summary{cursor:pointer}button[aria-pressed=true]{color:#79e3bc;background:#16332c;border-color:#33715e}#short[aria-pressed=true]{color:#ffab97;background:#442320;border-color:#994941}summary,strong,svg{color:#e5c181}summary{font-size:14px}details div{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+aside{background:linear-gradient(145deg,#29251e,#141517 55%);border-color:#54432b}strong{font:54px Georgia;overflow-wrap:anywhere;display:block;margin:10px 0 20px}
+section{padding:14px 0;border-top:1px solid #ffffff18;font-size:14px;color:#bfc3ca}b{color:white;overflow-wrap:anywhere;text-align:right}meter{width:100%;height:13px;margin:0 0 16px;accent-color:#e5c181}footer{margin-top:22px;font-size:12px}#error{color:#ffb698}svg{vertical-align:middle;margin-right:8px}
+@media(max-width:730px){article{grid-template-columns:1fr}form,aside{padding:18px}header small{font-size:11px}footer{display:block}}
+</style>
+<main><header><span><svg width="35" height="32" viewBox="0 0 35 32" stroke="currentColor" stroke-width="2"><path d="M5 10v19m11-25v20M27 0v18"/><path stroke-width="6" d="M5 14v10M16 8v11M27 4v10"/></svg>TradeDesk</span><small>Where traders are made.</small></header>
+<h1>Position size calculator</h1><p>Plan a trade in USD. Replace the example values with your broker’s specifications.</p>
+<article><form onsubmit="return false">
+<nav><button type="button" id="long" aria-pressed="true">Long</button><button type="button" id="short" aria-pressed="false">Short</button></nav>
+<label>Balance ($)<input id="balance" inputmode="decimal" value="10000"></label>
+<label>Risk (%)<input id="risk" inputmode="decimal" value="1"></label>
+<label>Entry price<input id="entry" inputmode="decimal" value="2650"></label>
+<label>Stop loss<input id="stop" inputmode="decimal" value="2645"></label>
+<label>Take profit<input id="target" inputmode="decimal" value="2662.50"></label>
+<label>Fees ($ / lot, round trip)<input id="fee" inputmode="decimal" value="0"></label>
+<details open><summary>Contract specifications</summary><div>
+<label>Tick size<input id="tick" inputmode="decimal" value="0.01"></label>
+<label>Tick value ($ / lot)<input id="value" inputmode="decimal" value="1"></label>
+<label>Lot step<input id="step" inputmode="decimal" value="0.01"></label>
+<label>Minimum lots<input id="min" inputmode="decimal" value="0.01"></label></div></details></form>
+<aside aria-live="polite"><small>POSITION SIZE · LOTS</small><strong id="lots">—</strong><div id="error"></div><div id="output"></div></aside></article>
+<footer>Educational estimate only. Slippage, gaps, spread and changing tick values can increase losses. Check margin separately.<span>Offline · v1.0</span></footer></main>
+<script id="engine">
+const S=100000000n;
+function decimal(raw){
+ const s=String(raw).trim().replace(',','.');
+ if(!/^\d{1,15}(\.\d{1,8})?$/.test(s)) throw Error('Use positive decimal values with up to 8 decimal places. Fees can be zero.');
+ const [a,b='']=s.split('.');
+ return BigInt(a)*S+BigInt(b.padEnd(8,'0'));
+}
+function calculate(fields,short=false){
+ const [balance,risk,entry,stop,target,fee,tick,value,step,min]=
+ ['balance','risk','entry','stop','target','fee','tick','value','step','min'].map(k=>decimal(fields[k]));
+ if(!balance||!risk||risk>100n*S||!entry||!stop||!target||!tick||!value||!step||!min) throw Error('Use values above zero and risk of at most 100%.');
+ const d=short?-1n:1n, loss=(entry-stop)*d, gain=(target-entry)*d;
+ if(loss<=0n||gain<=0n) throw Error(short?'Short requires a stop above entry and a target below it.':'Long requires a stop below entry and a target above it.');
+ if(entry%tick||stop%tick||target%tick) throw Error('Align all prices to the tick size.');
+ const perLot=loss/tick*value+fee, profit=gain/tick*value-fee;
+ if(profit<=0n) throw Error('Fees consume the entire target gain.');
+ const budget=balance*risk/100n, cap=budget/perLot;
+ if(cap<min) throw Error('Minimum size exceeds this risk budget. No position fits.');
+ const lots=min+(cap-min)/step*step;
+ return {lots,budget,loss:lots*perLot,gain:lots*profit,ticks:loss/tick};
+}
+</script>
+<script>
+const el=id=>document.getElementById(id);
+let short=false;
+const money=x=>'$'+(x/(S*S)).toLocaleString('en-US')+'.'+String(x*100n/(S*S)%100n).padStart(2,'0');
+function refresh(){
+ el('output').replaceChildren();el('error').textContent='';el('lots').textContent='—';
+ try{
+ const r=calculate(Object.fromEntries([...document.querySelectorAll('input')].map(i=>[i.id,i.value])),short);
+ el('lots').textContent=String(r.lots/S)+'.'+String(r.lots%S).padStart(8,'0').replace(/(\d{2}.*?)0*$/,'$1');
+ const rows=[['Risk budget',money(r.budget)],['Estimated loss incl. fees',money(r.loss+(S*S/100n-1n))],['Stop distance',r.ticks+' ticks'],['Net target gain',money(r.gain)],['Reward / risk',(Number(r.gain)/Number(r.loss)).toFixed(2)+' R']];
+ el('output').innerHTML='<meter aria-label="Risk budget used" value="'+Number(r.loss)/Number(r.budget)+'"></meter>'+rows.map(([k,v])=>'<section>'+k+'<b>'+v+'</b></section>').join('');
+ }catch(e){el('error').textContent=e.message}
+}
+document.querySelector('form').oninput=refresh;
+for(const side of ['long','short']) el(side).onclick=()=>{
+ short=side==='short';
+ for(const id of ['long','short'])el(id).setAttribute('aria-pressed',String(id===side));
+ refresh();
+};
+refresh();
+</script></html>
